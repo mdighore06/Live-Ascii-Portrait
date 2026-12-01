@@ -1,4 +1,4 @@
-#Live ASCII Portrait
+Live ASCII Portrait
 
 A real-time webcam portrait that looks like a photo but is built from ASCII characters. Everything runs in your browser. No server, no uploads, no dependencies.
 
@@ -10,15 +10,15 @@ Sliders for Detail, Real look, Brightness, Contrast and Sharpness
 Mirror mode and a mouse ripple effect
 Demo
 
-Live demo: https://<your-username>.github.io/<repo-name>/
+Live demo: https://mdighore06.github.io/live-ascii-portrait/
 
 Run locally
 
 Browsers only allow camera access on localhost or https, so do not open the file by double-clicking it.
 
 bash
-git clone https://github.com/<your-username>/<repo-name>.git
-cd <repo-name>
+git clone https://github.com/mdighore06/live-ascii-portrait.git
+cd live-ascii-portrait
 python -m http.server 8000
 
 Then open http://localhost:8000 and click Start Camera.
