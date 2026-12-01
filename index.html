@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Live Real Portrait (ASCII)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #09090b;
+      color: #f4f4f5;
+      font-family: system-ui, -apple-system, sans-serif;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      overflow: hidden;
+    }
+    #controls {
+      position: fixed;
+      top: 12px;
+      z-index: 10;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+      justify-content: center;
+      background: rgba(24, 24, 27, 0.88);
+      backdrop-filter: blur(8px);
+      padding: 10px 18px;
+      border-radius: 24px;
+      border: 1px solid #27272a;
+      font-size: 13px;
+      color: #d4d4d8;
+      max-width: 96vw;
+    }
+    button {
+      background: #fff; color: #09090b; border: 0; font-weight: 600;
+      font-size: 14px; padding: 8px 16px; border-radius: 999px; cursor: pointer;
+    }
+    label { display: flex; align-items: center; gap: 6px; }
+    input[type="range"] { width: 100px; }
+    canvas {
+      max-width: 96vw;
+      max-height: 88vh;
+      margin-top: 70px;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.8);
+    }
+  </style>
+</head>
+<body>
+
+  <div id="controls">
+    <button id="startBtn">Start Camera</button>
+    <label>Detail <input type="range" id="detail" min="120" max="320" step="10" value="220" /></label>
+    <label>Real look <input type="range" id="blend" min="0" max="1" step="0.05" value="0.35" /></label>
+    <label>Brightness <input type="range" id="brightness" min="0.3" max="1.2" step="0.05" value="0.75" /></label>
+    <label>Contrast <input type="range" id="contrast" min="0.8" max="2.2" step="0.05" value="1.2" /></label>
+    <label>Sharpness <input type="range" id="sharp" min="0" max="3" step="0.1" value="1.2" /></label>
+    <label><input type="checkbox" id="mirror" checked /> Mirror</label>
+    <span id="status">Click "Start Camera" and allow access.</span>
+  </div>
+
+  <canvas id="out"></canvas>
+  <video id="video" playsinline muted style="display:none"></video>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const startBtn = $("startBtn"), statusEl = $("status");
+    const detailEl = $("detail"), blendEl = $("blend"), brightnessEl = $("brightness"),
+          contrastEl = $("contrast"), sharpEl = $("sharp"), mirrorEl = $("mirror");
+    const video = $("video");
+    const canvas = $("out");
+    const ctx = canvas.getContext("2d");
+
+    // Layers
+    const asciiLayer = document.createElement("canvas");   // white characters on black
+    const actx = asciiLayer.getContext("2d");
+    const colorLayer = document.createElement("canvas");   // real video colours, only where characters are
+    const cctx = colorLayer.getContext("2d");
+    const small = document.createElement("canvas");        // tiny frame used to choose characters
+    const sctx = small.getContext("2d", { willReadFrequently: true });
+
+    const RAMP = " .,:;-=+*#%@";
+    const LAST = RAMP.length - 1;
+    const CHAR_W = 6;
+    const CELL_ASPECT = 1.65;
+    const PHOTO_FILTER = "brightness(1.25) contrast(1.1) saturate(1.15)";
+
+    let cols = 0, rows = 0, running = false;
+    let lumA = null, lumB = null;
+
+    const mouse = { x: -9999, y: -9999 };
+    canvas.addEventListener("mousemove", (e) => {
+      const r = canvas.getBoundingClientRect();
+      mouse.x = (e.clientX - r.left) * (canvas.width / r.width);
+      mouse.y = (e.clientY - r.top) * (canvas.height / r.height);
+    });
+    canvas.addEventListener("mouseleave", () => { mouse.x = mouse.y = -9999; });
+
+    function resize() {
+      cols = +detailEl.value;
+      const aspect = (video.videoHeight || 3) / (video.videoWidth || 4);
+      rows = Math.round(cols * aspect / CELL_ASPECT);
+      small.width = cols;
+      small.height = rows;
+      const W = cols * CHAR_W;
+      const H = Math.round(rows * CHAR_W * CELL_ASPECT);
+      for (const c of [canvas, asciiLayer, colorLayer]) { c.width = W; c.height = H; }
+      lumA = new Float32Array(cols * rows);
+      lumB = new Float32Array(cols * rows);
+    }
+    detailEl.addEventListener("input", () => { if (running) resize(); });
+
+    startBtn.addEventListener("click", async () => {
+      if (running) return;
+      try {
+        statusEl.textContent = "Requesting camera...";
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: "user" },
+          audio: false
+        });
+        video.srcObject = stream;
+        await video.play();
+        resize();
+        running = true;
+        startBtn.textContent = "Camera On";
+        statusEl.textContent = "Live!";
+        requestAnimationFrame(loop);
+      } catch (err) {
+        console.error(err);
+        statusEl.textContent = "Camera error: " + err.message +
+          " (use https or http://localhost, and allow camera access)";
+      }
+    });
+
+    function boxBlur(src, dst, w, h) {
+      for (let y = 0; y < h; y++) {
+        const y0 = Math.max(0, y - 1), y1 = Math.min(h - 1, y + 1);
+        for (let x = 0; x < w; x++) {
+          const x0 = Math.max(0, x - 1), x1 = Math.min(w - 1, x + 1);
+          let s = 0;
+          for (let yy = y0; yy <= y1; yy++)
+            for (let xx = x0; xx <= x1; xx++) s += src[yy * w + xx];
+          dst[y * w + x] = s / ((y1 - y0 + 1) * (x1 - x0 + 1));
+        }
+      }
+    }
+
+    // Draw the live video onto a context, optionally mirrored, filling the whole canvas
+    function drawVideo(c, mirror, filter) {
+      c.save();
+      if (mirror) { c.translate(c.canvas.width, 0); c.scale(-1, 1); }
+      c.filter = filter || "none";
+      c.drawImage(video, 0, 0, c.canvas.width, c.canvas.height);
+      c.restore();
+    }
+
+    function loop(time) {
+      if (!running) return;
+      const t = time * 0.001;
+      const gamma = +brightnessEl.value;
+      const contrast = +contrastEl.value;
+      const sharp = +sharpEl.value;
+      const blend = +blendEl.value;
+      const mirror = mirrorEl.checked;
+      const total = cols * rows;
+
+      // 1. Small frame -> luminance
+      sctx.save();
+      if (mirror) { sctx.translate(cols, 0); sctx.scale(-1, 1); }
+      sctx.imageSmoothingQuality = "high";
+      sctx.drawImage(video, 0, 0, cols, rows);
+      sctx.restore();
+      const px = sctx.getImageData(0, 0, cols, rows).data;
+
+      // 2. Auto-exposure (1%..99%)
+      const hist = new Uint32Array(256);
+      for (let k = 0; k < total; k++) {
+        const l = 0.2126 * px[k*4] + 0.7152 * px[k*4+1] + 0.0722 * px[k*4+2];
+        lumA[k] = l;
+        hist[l | 0]++;
+      }
+      let lo = 0, hi = 255, acc = 0;
+      for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc > total * 0.01) { lo = v; break; } }
+      acc = 0;
+      for (let v = 255; v >= 0; v--) { acc += hist[v]; if (acc > total * 0.01) { hi = v; break; } }
+      const range = Math.max(40, hi - lo);
+      for (let k = 0; k < total; k++) lumA[k] = Math.min(1, Math.max(0, (lumA[k] - lo) / range));
+
+      // 3. Sharpen
+      if (sharp > 0) {
+        boxBlur(lumA, lumB, cols, rows);
+        for (let k = 0; k < total; k++) lumA[k] = lumA[k] + sharp * (lumA[k] - lumB[k]);
+      }
+
+      // 4. Gamma + contrast
+      for (let k = 0; k < total; k++) {
+        let v = Math.min(1, Math.max(0, lumA[k]));
+        v = Math.pow(v, gamma);
+        v = (v - 0.5) * contrast + 0.5;
+        lumA[k] = Math.min(1, Math.max(0, v));
+      }
+
+      // 5. ASCII layer: white characters on black (single fillStyle = fast)
+      const W = canvas.width, H = canvas.height;
+      const cellW = W / cols, cellH = H / rows;
+      actx.globalCompositeOperation = "source-over";
+      actx.fillStyle = "#000";
+      actx.fillRect(0, 0, W, H);
+      actx.fillStyle = "#fff";
+      actx.font = `bold ${(cellW / 0.6).toFixed(1)}px "Courier New", monospace`;
+      actx.textBaseline = "top";
+
+      for (let y = 0; y < rows; y++) {
+        const waveX = Math.sin(t * 1.8 + y * 0.06) * 0.5;
+        for (let x = 0; x < cols; x++) {
+          const v = lumA[y * cols + x];
+          if (v < 0.04) continue;
+          const ch = RAMP[Math.floor(v * LAST + 0.5)];
+          if (ch === " ") continue;
+
+          let dX = x * cellW + waveX, dY = y * cellH;
+          const dx = dX - mouse.x, dy = dY - mouse.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist < 85 && dist > 0) {
+            const f = (1 - dist / 85) * 10;
+            dX += (dx / dist) * f;
+            dY += (dy / dist) * f;
+          }
+          actx.fillText(ch, dX, dY);
+        }
+      }
+
+      // 6. Colour layer: full-resolution real video, kept only where characters exist
+      cctx.globalCompositeOperation = "source-over";
+      cctx.fillStyle = "#000";
+      cctx.fillRect(0, 0, W, H);
+      drawVideo(cctx, mirror, PHOTO_FILTER);
+      cctx.globalCompositeOperation = "multiply";
+      cctx.drawImage(asciiLayer, 0, 0);
+      cctx.globalCompositeOperation = "source-over";
+
+      // 7. Final: dim real photo underneath + coloured ASCII on top
+      ctx.globalCompositeOperation = "source-over";
+      ctx.fillStyle = "#09090b";
+      ctx.fillRect(0, 0, W, H);
+      if (blend > 0) {
+        ctx.globalAlpha = blend;
+        drawVideo(ctx, mirror, PHOTO_FILTER);
+        ctx.globalAlpha = 1;
+      }
+      ctx.globalCompositeOperation = "screen";
+      ctx.drawImage(colorLayer, 0, 0);
+      ctx.globalCompositeOperation = "source-over";
+
+      requestAnimationFrame(loop);
+    }
+  </script>
+</body>
+</html>
