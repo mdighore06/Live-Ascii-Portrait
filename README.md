@@ -1,4 +1,4 @@
-Live ASCII Portrait
+#Live ASCII Portrait
 
 A real-time webcam portrait that looks like a photo but is built from ASCII characters. Everything runs in your browser. No server, no uploads, no dependencies.
 
